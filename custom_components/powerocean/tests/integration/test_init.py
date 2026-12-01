@@ -224,6 +224,30 @@ async def test_main_device_uses_friendly_name(
     assert device.model == "PowerOcean"
 
 
+async def test_friendly_name_kept_when_sensors_appear_later(
+    hass: HomeAssistant, mock_authorize: AsyncMock, mock_fetch: AsyncMock
+) -> None:
+    """A sensor of the main device that appears later keeps the friendly name."""
+    first = copy.deepcopy(RESPONSE)
+    del first["data"]["quota"]["JTS1_EMS_CHANGE_REPORT"]["bpSoc"]
+    mock_fetch.return_value = first
+    entry = _entry(options={**OPTIONS, "friendly_name": "Keller"})
+    await _setup(hass, entry)
+    assert SOC_UNIQUE_ID not in entry.runtime_data.endpoints
+
+    mock_fetch.return_value = RESPONSE
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+
+    assert _soc_state(hass) not in (STATE_UNAVAILABLE, "unknown")
+    device = get_device(hass, SN)
+    assert device
+    assert device.name == "Keller"
+    # The entity ID is derived from the default name, like at the start
+    entity_id = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, SOC_UNIQUE_ID)
+    assert entity_id == "sensor.powerocean_sn_inverterbox01_bpsoc"
+
+
 # -----------------------------
 # coordinator updates and re-login
 # -----------------------------
