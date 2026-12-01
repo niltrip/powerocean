@@ -12,6 +12,7 @@ from homeassistant.components.sensor import (
     SensorDeviceClass,
     SensorEntity,
 )
+from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import (
     EntityCategory,
 )
@@ -144,6 +145,16 @@ class PowerOceanSensor(CoordinatorEntity[PowerOceanCoordinator], SensorEntity):
             self._attr_suggested_unit_of_measurement = suggested_unit
         if self._attr_native_unit_of_measurement is None or endpoint.diagnostic:
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    async def async_added_to_hass(self) -> None:
+        """Keep the friendly name of the main device for sensors added later."""
+        await super().async_added_to_hass()
+        # During the setup, async_setup_entry sets the name after all platforms
+        if (
+            self.endpoint.serial == self.coordinator.api.sn
+            and self.coordinator.config_entry.state is ConfigEntryState.LOADED
+        ):
+            self.coordinator.async_restore_device_name()
 
     @property
     def suggested_object_id(self) -> str | None:

@@ -13,6 +13,13 @@
   and confirmed by the system; changes in the app show right away. Thanks
   to shuette42/ecoflow-energy-ha for the power range the app offers.
 
+### Fixed
+
+- **Friendly name of the device** (#213): when a sensor of the system
+  appeared after the start (e.g. the PV string values after a response
+  without them), the device lost its friendly name and was called
+  "PowerOcean <serial number>" again. Entity IDs do not change.
+
 ## 2026.11.28
 
 ### New

@@ -25,7 +25,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_SCAN_INTERVAL
+from homeassistant.const import CONF_FRIENDLY_NAME, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -38,7 +38,13 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .api import AuthenticationError, EcoflowApiError, EcoflowConnectionError
-from .const import CONF_LIVE_POWER, DEFAULT_SCAN_INTERVAL, DOMAIN, LOGGER
+from .const import (
+    CONF_LIVE_POWER,
+    DEFAULT_NAME,
+    DEFAULT_SCAN_INTERVAL,
+    DOMAIN,
+    LOGGER,
+)
 from .devices import PowerOceanModel
 from .ecoflow import HAEcoflowApi
 from .flows import energy_flows
@@ -292,6 +298,22 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
             device = devices.get(sn)
             if device and device.sw_version != version:
                 device_registry.async_update_device(device.id, sw_version=version)
+
+    @callback
+    def async_restore_device_name(self) -> None:
+        """
+        Give the main device the friendly name from the options again.
+
+        A sensor added after the setup registers the main device again with
+        its default name "PowerOcean <serial number>", which overwrites the
+        friendly name. The entity ID of the sensor is derived from the default
+        name, as for all other sensors, so the name is restored only afterwards.
+        """
+        device_registry = dr.async_get(self.hass)
+        device = self.devices(device_registry).get(self.api.sn)
+        name = self.config_entry.options.get(CONF_FRIENDLY_NAME, DEFAULT_NAME)
+        if device and device.name != name:
+            device_registry.async_update_device(device.id, name=name)
 
     def devices(self, device_registry: dr.DeviceRegistry) -> dict[str, dr.DeviceEntry]:
         """Return the devices of this config entry, by serial number."""
