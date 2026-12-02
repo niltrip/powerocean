@@ -9,7 +9,9 @@ import pytest
 
 from custom_components.powerocean.charge_window import format_windows
 from custom_components.powerocean.coordinator import (
+    charge_power_inputs_of,
     charge_power_max,
+    charge_power_range,
     charge_tasks_of,
 )
 from custom_components.powerocean.mqtt import (
@@ -302,6 +304,61 @@ def test_charge_tasks_of_ignores_the_wallbox_timer() -> None:
 )
 def test_charge_power_max(sn: str, maximum: int) -> None:
     assert charge_power_max(sn) == maximum
+
+
+@pytest.mark.parametrize(
+    ("fixture", "inputs"),
+    [
+        ("response_modified.json", (10000.0, 2)),
+        ("response_modified_po_plus.json", (None, 2)),
+        ("response_modified_po_plus_feature.json", (25000.0, 3)),
+        ("response_modified_po_plus_fw_3_0_21.json", (15000.0, 3)),
+        ("response_modified_dcfit_2025.json", (None, None)),
+    ],
+)
+def test_charge_power_inputs_of_fixtures(
+    fixture: str, inputs: tuple[float | None, int | None]
+) -> None:
+    response = json.loads((FIXTURES_DIR / fixture).read_text("utf-8"))
+    assert charge_power_inputs_of(response) == inputs
+
+
+@pytest.mark.parametrize(
+    ("sn", "max_input", "packs", "power_range"),
+    [
+        # Issue #213: PowerOcean Plus with 15 kW and two packs, app 200-15000 W
+        ("R371XXXXXXXXXXXX", 15000.0, 2, (200, 15000)),
+        ("R371XXXXXXXXXXXX", 25000.0, 3, (300, 25000)),
+        # Not reported yet: the maximum of the model, 100 W
+        ("R371XXXXXXXXXXXX", None, None, (100, 29900)),
+        # Rounded down to the grid of the app
+        ("HJ31XXXXXXXXXXXX", 9939.5, 1, (100, 9900)),
+        # Never above the maximum of the model
+        ("HJ31XXXXXXXXXXXX", 50000.0, 2, (200, 10000)),
+        # The lowest value is never above the highest
+        ("HJ31XXXXXXXXXXXX", 150.0, 4, (100, 100)),
+    ],
+)
+def test_charge_power_range(
+    sn: str,
+    max_input: float | None,
+    packs: int | None,
+    power_range: tuple[int, int],
+) -> None:
+    assert charge_power_range(sn, max_input, packs) == power_range
+
+
+@pytest.mark.parametrize("value", [0, -5, "15000", True, None])
+def test_charge_power_inputs_ignore_invalid_values(value: Any) -> None:
+    response = {
+        "data": {
+            "quota": {
+                "RE307_EMS_CHANGE_REPORT": {"poAiSchedule": {"pcsMaxInPwr": value}},
+                "RE307_EMS_STATE_CHANGE_REPORT": {"bpOnlineSum": value},
+            }
+        }
+    }
+    assert charge_power_inputs_of(response) == (None, None)
 
 
 # -----------------------------

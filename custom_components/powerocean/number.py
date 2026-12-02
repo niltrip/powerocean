@@ -22,7 +22,6 @@ from .coordinator import (
     SOC_LIMITS,
     PowerOceanConfigEntry,
     PowerOceanCoordinator,
-    charge_power_max,
 )
 
 # One command at a time, each waits for its acknowledgement
@@ -152,13 +151,21 @@ class PowerOceanChargeWindowPower(ChargeWindowEntity, NumberEntity):
     _attr_mode = NumberMode.BOX
     _attr_device_class = NumberDeviceClass.POWER
     _attr_native_unit_of_measurement = UnitOfPower.WATT
-    _attr_native_min_value = CHARGE_POWER_STEP
     _attr_native_step = CHARGE_POWER_STEP
 
     def __init__(self, coordinator: PowerOceanCoordinator, task_index: int) -> None:
         """Initialize the power of the window with this taskIndex."""
         super().__init__(coordinator, task_index, "_power")
-        self._attr_native_max_value = charge_power_max(coordinator.api.sn)
+
+    @property
+    def native_min_value(self) -> float:
+        """Return 100 W per battery pack, as the app offers."""
+        return self.coordinator.charge_power_range[0]
+
+    @property
+    def native_max_value(self) -> float:
+        """Return the maximum input power of the system, as the app offers."""
+        return self.coordinator.charge_power_range[1]
 
     @property
     def native_value(self) -> int | None:
