@@ -7,8 +7,10 @@
 - **Charging windows** (#213): with the MQTT option, each charging window set
   up in the EcoFlow app (grid charging at set times) gets a switch
   "Charging window N" and a setting "Charging window N power" (100 W steps,
-  up to the maximum the app offers for the model). The time window is shown
-  as attribute `window` of the switch; it is changed in the app, as are
+  from 100 W per battery pack up to the maximum input power the system
+  reports, as the app offers it; 2026.11.29-beta.1 offered 100 W up to a
+  maximum by model, 29,900 W on every PowerOcean Plus). The time window is
+  shown as attribute `window` of the switch; it is changed in the app, as are
   new and deleted windows. Switching and the power are sent as the app does
   and confirmed by the system; changes in the app show right away. Thanks
   to shuette42/ecoflow-energy-ha for the power range the app offers.

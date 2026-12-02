@@ -1282,9 +1282,39 @@ async def test_charge_window_entities(
     number = hass.states.get(_window_entity_id(hass, "number", 2))
     assert number.attributes["friendly_name"] == "PowerOcean Charging window 2 power"
     assert number.attributes["unit_of_measurement"] == "W"
-    # As the app offers it; the maximum depends on the model
-    assert (number.attributes["min"], number.attributes["step"]) == (100, 100)
+    # As the app offers it: 100 W per battery pack (two in the fixture), up
+    # to the maximum input power the system reports
+    assert (number.attributes["min"], number.attributes["step"]) == (200, 100)
     assert number.attributes["max"] == 10000
+
+
+async def test_charge_window_power_range_kept_without_values(
+    hass: HomeAssistant, charge_cloud: AsyncMock
+) -> None:
+    """A response without the limits (issue #210) keeps the range."""
+    response = _with_charge_tasks(*CHARGE_TASKS)
+    response["data"]["quota"]["JTS1_EMS_CHANGE_REPORT"]["poAiSchedule"][
+        "pcsMaxInPwr"
+    ] = 8000.0
+    response["data"]["quota"]["JTS1_EMS_CHANGE_REPORT"]["bpOnlineSum"] = 3
+    incomplete = copy.deepcopy(response)
+    del incomplete["data"]["quota"]["JTS1_EMS_CHANGE_REPORT"]
+    with patch(
+        "custom_components.powerocean.ecoflow.HAEcoflowApi.fetch_raw",
+        side_effect=[response, incomplete],
+    ):
+        entry = await _setup(hass, mqtt=True)
+        number = _window_entity_id(hass, "number", 1)
+        assert number
+        state = hass.states.get(number)
+        assert (state.attributes["min"], state.attributes["max"]) == (300, 8000)
+
+        await entry.runtime_data.async_refresh()
+        await hass.async_block_till_done()
+        assert entry.runtime_data.last_update_success
+
+    state = hass.states.get(number)
+    assert (state.attributes["min"], state.attributes["max"]) == (300, 8000)
 
 
 async def test_no_charge_windows_without_a_window(

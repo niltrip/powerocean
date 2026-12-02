@@ -112,9 +112,11 @@ MQTT_SETTINGS = ("batterySaveMode", "sysZone")
 # How long a setting the system confirmed via MQTT wins over the HTTP
 # response: the cloud shows a change only 20-60 s later
 SETTING_HOLD = timedelta(minutes=2)
-# Power of a charging window, as the app offers it: from 100 W in steps of
-# 100 W up to a maximum by model, from the first characters of the serial
-# number
+# Power of a charging window, as the app offers it: in steps of 100 W, from
+# 100 W per battery pack up to the maximum input power the system reports
+# (issue #213: PowerOcean Plus with 15 kW, app 200-15000 W with two packs).
+# Until the system reports it, the maximum by model from the first characters
+# of the serial number, which is also the upper bound.
 CHARGE_POWER_STEP = 100
 CHARGE_POWER_MAX = {
     "HJ31": 10000,
@@ -183,6 +185,9 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
         # Charging windows of the app by taskIndex, and those set via MQTT
         # while the cloud does not show them yet (issue #213)
         self.charge_tasks: dict[int, ChargeTask] = {}
+        # Reported maximum input power in W and number of battery packs
+        self._max_input_power: float | None = None
+        self._battery_packs: int | None = None
         self._recent_charge_tasks: dict[int, tuple[ChargeTask, datetime]] = {}
         # Option live power: values of the last energy stream report, by
         # unique_id, and when it came
@@ -224,6 +229,10 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
             self.soc_limits["sysBatChgUpLimit"] = charge_limit
         self.preheat = self._held_preheat(preheat_of(response))
         self.charge_tasks = self._held_charge_tasks(charge_tasks_of(response))
+        # Kept while a response lacks them (e.g. incomplete, issue #210)
+        max_input, packs = charge_power_inputs_of(response)
+        self._max_input_power = max_input or self._max_input_power
+        self._battery_packs = packs or self._battery_packs
         self._update_firmware(result.firmware)
         values = result.values()
         self._hold_recent_settings(values)
@@ -274,6 +283,13 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
             self._recent_preheat = None
             return reported
         return task
+
+    @property
+    def charge_power_range(self) -> tuple[int, int]:
+        """Return the lowest and highest power of a charging window in W."""
+        return charge_power_range(
+            self.api.sn, self._max_input_power, self._battery_packs
+        )
 
     def _held_charge_tasks(
         self, reported: dict[int, ChargeTask]
@@ -895,6 +911,55 @@ def charge_power_max(sn: str) -> int:
         if sn.startswith(prefix):
             return CHARGE_POWER_MAX[prefix]
     return CHARGE_POWER_MAX_DEFAULT
+
+
+def charge_power_inputs_of(
+    response: dict[str, Any],
+) -> tuple[float | None, int | None]:
+    """
+    Return the maximum input power in W and the number of battery packs.
+
+    The maximum input power is `poAiSchedule.pcsMaxInPwr` of the EMS change
+    report, the packs are `bpOnlineSum`. None for a value the response lacks.
+    """
+    data = response.get("data")
+    quota = data.get("quota") if isinstance(data, dict) else None
+    max_input: float | None = None
+    packs: int | None = None
+    if not isinstance(quota, dict):
+        return max_input, packs
+    for report, values in quota.items():
+        if not isinstance(values, dict):
+            continue
+        schedule = values.get("poAiSchedule")
+        power = schedule.get("pcsMaxInPwr") if isinstance(schedule, dict) else None
+        if (
+            report.endswith("_EMS_CHANGE_REPORT")
+            and type(power) in (int, float)
+            and power > 0
+        ):
+            max_input = power
+        count = values.get("bpOnlineSum")
+        if type(count) is int and count > 0:
+            packs = count
+    return max_input, packs
+
+
+def charge_power_range(
+    sn: str, max_input: float | None, packs: int | None
+) -> tuple[int, int]:
+    """
+    Return the lowest and highest power of a charging window the app offers.
+
+    The highest is the maximum input power, rounded down to 100 W and at most
+    the maximum of the model; the lowest is 100 W per battery pack.
+    """
+    maximum = charge_power_max(sn)
+    if max_input is not None:
+        rounded = int(max_input) // CHARGE_POWER_STEP * CHARGE_POWER_STEP
+        maximum = min(maximum, max(rounded, CHARGE_POWER_STEP))
+    minimum = CHARGE_POWER_STEP * (packs or 1)
+    return min(minimum, maximum), maximum
 
 
 def charge_tasks_of(response: dict[str, Any]) -> dict[int, ChargeTask]:
