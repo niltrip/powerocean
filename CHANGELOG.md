@@ -25,6 +25,9 @@
   reachable when Home Assistant started, the MQTT connection stayed off
   until the integration was reloaded, with settings, charging windows and
   live power values unavailable. It is now tried again every 5 minutes.
+- **No more warnings about device infos in Home Assistant 2026.12**: device
+  infos are dataclasses there; the integration no longer reads them like a
+  dict, which would stop working in Home Assistant 2027.12.
 
 ## 2026.11.28
 
