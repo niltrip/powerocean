@@ -3,7 +3,10 @@
 from typing import Any
 
 from custom_components.powerocean.const import DOMAIN
-from custom_components.powerocean.models import PowerOceanEndPoint
+from custom_components.powerocean.models import (
+    PowerOceanEndPoint,
+    device_info_values,
+)
 
 
 def serialize_structure(endpoints: dict[str, Any]) -> dict:
@@ -31,10 +34,11 @@ def _serialize_device(endpoint: PowerOceanEndPoint) -> dict:
     if not device_info:
         return {}
 
+    values = device_info_values(device_info)
     return {
-        "sn": device_info.get("serial_number"),
-        "model": device_info.get("model"),
-        "manufacturer": device_info.get("manufacturer"),
+        "sn": values.get("serial_number"),
+        "model": values.get("model"),
+        "manufacturer": values.get("manufacturer"),
         "via_device": (DOMAIN, endpoint.via_serial) if endpoint.via_serial else None,
     }
 

@@ -21,6 +21,9 @@
   appeared after the start (e.g. the PV string values after a response
   without them), the device lost its friendly name and was called
   "PowerOcean <serial number>" again. Entity IDs do not change.
+- **No more warnings about device infos in Home Assistant 2026.12**: device
+  infos are dataclasses there; the integration no longer reads them like a
+  dict, which would stop working in Home Assistant 2027.12.
 
 ## 2026.11.28
 

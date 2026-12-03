@@ -17,7 +17,7 @@ handling and presentation in Home Assistant.
 
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar, TypeAlias
+from typing import TYPE_CHECKING, Any, ClassVar, TypeAlias
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -167,19 +167,31 @@ def device_info(device: "Device", sw_version: str | None = None) -> DeviceInfo:
     Without the link to the parent device: `via_device` is deprecated since
     Home Assistant 2026.10, so the sensor platform links the devices itself.
     """
-    info = DeviceInfo(
-        identifiers={(DOMAIN, device.sn)},
-        serial_number=device.sn,
-        name=device.name,
-        manufacturer="EcoFlow",
-        model=device.model,
-        configuration_url=PORTAL_URL,
-    )
+    values: dict[str, Any] = {
+        "identifiers": {(DOMAIN, device.sn)},
+        "serial_number": device.sn,
+        "name": device.name,
+        "manufacturer": "EcoFlow",
+        "model": device.model,
+        "configuration_url": PORTAL_URL,
+    }
     if device.model_id:
-        info["model_id"] = device.model_id
+        values["model_id"] = device.model_id
     if sw_version:
-        info["sw_version"] = sw_version
-    return info
+        values["sw_version"] = sw_version
+    return DeviceInfo(**values)
+
+
+def device_info_values(info: DeviceInfo) -> dict[str, Any]:
+    """
+    Return the fields a device info has set.
+
+    DeviceInfo is a dict before Home Assistant 2026.12 and a dataclass since;
+    reading or unpacking the dataclass like a dict is deprecated there and
+    stops working in 2027.12.
+    """
+    as_dict = getattr(info, "as_dict", None)
+    return as_dict() if callable(as_dict) else dict(info)
 
 
 class SensorClassHelper:
