@@ -21,6 +21,10 @@
   appeared after the start (e.g. the PV string values after a response
   without them), the device lost its friendly name and was called
   "PowerOcean <serial number>" again. Entity IDs do not change.
+- **MQTT starts again after a failed start**: if the EcoFlow cloud was not
+  reachable when Home Assistant started, the MQTT connection stayed off
+  until the integration was reloaded, with settings, charging windows and
+  live power values unavailable. It is now tried again every 5 minutes.
 
 ## 2026.11.28
 

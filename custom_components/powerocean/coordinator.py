@@ -33,7 +33,7 @@ from homeassistant.exceptions import (
     ServiceValidationError,
 )
 from homeassistant.helpers import device_registry as dr
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 from homeassistant.util import dt as dt_util
 
@@ -74,6 +74,9 @@ type PowerOceanConfigEntry = ConfigEntry[PowerOceanCoordinator]
 # How often the module firmware is asked for again (it also comes after
 # every reconnect, e.g. after a firmware update)
 MQTT_REFRESH_INTERVAL = timedelta(hours=6)
+# How long to wait before connecting again after the MQTT start failed, e.g.
+# because the cloud was not reachable right after a restart
+MQTT_RETRY_DELAY = timedelta(minutes=5)
 # How often the energy stream is asked for (option live power); the system
 # sends it for ~25 s after each request
 ENERGY_STREAM_INTERVAL = timedelta(seconds=20)
@@ -171,6 +174,9 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
         self.modules: dict[int, ModuleVersion] = {}
         self._mqtt_firmware: dict[str, str] = {}
         self._mqtt_refresh_unsub: Callable[[], None] | None = None
+        # Next attempt to start MQTT after a failed start
+        self._mqtt_retry_unsub: Callable[[], None] | None = None
+        self._mqtt_retrying = False
         # Charge limit, backup reserve and devSoc (see SOC_LIMITS)
         self.soc_limits: dict[str, int] = {}
         # Battery save mode and sysZone (see MQTT_SETTINGS)
@@ -392,7 +398,12 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
     # -----------------------------
 
     async def async_start_mqtt(self) -> None:
-        """Connect via MQTT to read the module firmware; failures only log."""
+        """
+        Connect via MQTT for settings, firmware and live power values.
+
+        A failure does not stop the integration: the values from the HTTP
+        polling stay, and the start is tried again every few minutes.
+        """
         if getattr(self.api, "mock_response", None) is not None:
             LOGGER.debug("Mocked response: no MQTT connection")
             return
@@ -414,8 +425,22 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
             )
             await self.hass.async_add_executor_job(client.start)
         except (EcoflowApiError, OSError, ValueError, KeyError) as err:
-            LOGGER.warning("MQTT not started, no module firmware: %s", err)
+            if self._mqtt_retrying:
+                LOGGER.debug("MQTT still not started: %s", err)
+            else:
+                LOGGER.warning(
+                    "MQTT not started, trying again every %d minutes: %s",
+                    MQTT_RETRY_DELAY.total_seconds() // 60,
+                    err,
+                )
+            self._mqtt_retrying = True
+            self._mqtt_retry_unsub = async_call_later(
+                self.hass, MQTT_RETRY_DELAY, self._async_retry_mqtt
+            )
             return
+        if self._mqtt_retrying:
+            LOGGER.info("MQTT connected after a failed start")
+            self._mqtt_retrying = False
         self.mqtt = client
         self._mqtt_refresh_unsub = async_track_time_interval(
             self.hass, self._async_request_full_state, MQTT_REFRESH_INTERVAL
@@ -428,8 +453,17 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
         # Settings (LED brightness, backup reserve) become available
         self.async_update_listeners()
 
+    async def _async_retry_mqtt(self, _now: datetime) -> None:
+        """Try to start MQTT again after a failed start."""
+        self._mqtt_retry_unsub = None
+        if self.mqtt is None:
+            await self.async_start_mqtt()
+
     async def async_stop_mqtt(self) -> None:
-        """Close the MQTT connection, if any."""
+        """Close the MQTT connection, if any, and stop trying to start it."""
+        if self._mqtt_retry_unsub:
+            self._mqtt_retry_unsub()
+            self._mqtt_retry_unsub = None
         if self._mqtt_refresh_unsub:
             self._mqtt_refresh_unsub()
             self._mqtt_refresh_unsub = None

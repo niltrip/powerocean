@@ -422,6 +422,58 @@ async def test_start_failure_keeps_the_integration_running(
     assert "MQTT not started" in caplog.text
 
 
+async def _after_retry_delay(
+    hass: HomeAssistant, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.tick(timedelta(minutes=5, seconds=1))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+
+async def test_start_retried_after_failure(
+    hass: HomeAssistant,
+    cloud: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Cloud not reachable right after a restart: MQTT starts later."""
+    cloud.side_effect = EcoflowConnectionError("EcoFlow cloud not reachable")
+    entry = await _setup(hass, mqtt=True)
+    assert entry.runtime_data.mqtt is None
+
+    # Still not reachable: tried again, warned only once
+    await _after_retry_delay(hass, freezer)
+    assert cloud.await_count == 2
+    assert entry.runtime_data.mqtt is None
+    assert caplog.text.count("MQTT not started") == 1
+
+    cloud.side_effect = None
+    await _after_retry_delay(hass, freezer)
+
+    assert cloud.await_count == 3
+    (client,) = FakeMqtt.instances
+    assert client.started
+    assert entry.runtime_data.mqtt is client
+    assert "MQTT connected after a failed start" in caplog.text
+    # No more attempts once connected
+    await _after_retry_delay(hass, freezer)
+    assert cloud.await_count == 3
+
+
+async def test_no_retry_after_unload(
+    hass: HomeAssistant, cloud: AsyncMock, freezer: FrozenDateTimeFactory
+) -> None:
+    cloud.side_effect = EcoflowConnectionError("EcoFlow cloud not reachable")
+    entry = await _setup(hass, mqtt=True)
+    assert await hass.config_entries.async_unload(entry.entry_id)
+
+    cloud.side_effect = None
+    await _after_retry_delay(hass, freezer)
+
+    assert cloud.await_count == 1
+    assert FakeMqtt.instances == []
+
+
 async def test_no_mqtt_without_user_id(hass: HomeAssistant, cloud: AsyncMock) -> None:
     with patch(
         "custom_components.powerocean.ecoflow.HAEcoflowApi.async_authorize",
