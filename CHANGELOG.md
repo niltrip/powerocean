@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.12.16
+
 ### New
 
 - **Charging windows** (#213): with the MQTT option, each charging window set
