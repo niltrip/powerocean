@@ -101,9 +101,10 @@ SOC_LIMITS = {
     # the EMS change report (issue #196)
     "devSoc": ("_EMS_PARAM_CHANGE_REPORT", "_EMS_CHANGE_REPORT"),
 }
-# The PowerOcean Plus reports no charge limit, which 96/112 sends along: the
-# app sends 100 (issue #196)
-FIXED_CHARGE_LIMIT = {PowerOceanModel.POWEROCEAN_PLUS: 100}
+# Charge limit 96/112 sends along when the system reports none: the PowerOcean
+# Plus (issue #196) and some PowerOcean (issue #227) report none, the app sent
+# 100 to the Plus; every system that reports one reports 100
+DEFAULT_CHARGE_LIMIT = 100
 # The PowerOcean Plus reports no sysZone that 96/138 sends along: the app sent
 # 4, the UTC offset of the phone (UTC+1) in quarter hours (issue #196). For
 # these models it is taken from the time zone of Home Assistant.
@@ -231,8 +232,7 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
 
         self.active_errors = result.active_errors
         self.soc_limits = soc_limits_of(response)
-        if (charge_limit := FIXED_CHARGE_LIMIT.get(self.api.variant)) is not None:
-            self.soc_limits["sysBatChgUpLimit"] = charge_limit
+        self.soc_limits.setdefault("sysBatChgUpLimit", DEFAULT_CHARGE_LIMIT)
         self.preheat = self._held_preheat(preheat_of(response))
         self.charge_tasks = self._held_charge_tasks(charge_tasks_of(response))
         # Kept while a response lacks them (e.g. incomplete, issue #210)
