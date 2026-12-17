@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2026.12.17
+
 ### Fixed
 
 - **Backup reserve and surplus solar energy unavailable** (#227): some
