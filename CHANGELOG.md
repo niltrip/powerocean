@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Backup reserve and surplus solar energy unavailable** (#227): some
+  PowerOcean systems report no battery charge limit, which the command for
+  these settings sends along; the sliders then stayed unavailable. The
+  integration now sends 100 %, as the EcoFlow app does, when the system
+  reports no charge limit (before only on the PowerOcean Plus).
+
 ## 2026.12.16
 
 ### New
