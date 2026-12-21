@@ -124,6 +124,7 @@ What this means:
 - The values from `data` and `ENERGY_STREAM_REPORT` stay old while nothing asks the cloud for them – an open app or a PowerInsight display that is switched on makes the cloud refresh them every 20–30 s. With the option "Live power values (MQTT)" the integration asks for them itself and gets the power values every ~5 s. All other reports keep their rhythm either way. Over 72 hours, @Kantripal saw `mpptPwr` and `pv1Pwr` stuck at 0 W while `mpptPv_pwrTotal` from the heartbeat changed more than 2100 times; on 2026-08-21 at 13:16 the same response held 0 W and 4238 W for the same solar power.
 - Battery pack values (cell voltages, temperatures, state of health) lag up to 5 minutes. For the battery state of charge and power, use the system values from `EMS_CHANGE_REPORT` and `EMS_HEARTBEAT`.
 - `updateTime` in the reports is in UTC+8 (China time). The integration converts it for the "time of the last values" sensors.
+- A request to the cloud fails now and then (timeout or server error, about 30 s, #232). The integration then keeps the last values for up to 60 s plus one scan interval; only a longer outage makes the entities unavailable.
 
 For a dashboard, take the values from `EMS_HEARTBEAT`:
 

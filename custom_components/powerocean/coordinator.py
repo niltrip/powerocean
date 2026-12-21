@@ -87,6 +87,10 @@ ENERGY_STREAM_HOLD = timedelta(seconds=30)
 # are kept while it comes without them: since firmware 3.0.21 the PowerOcean
 # Plus sends it with and without them in turn (issue #210)
 MPPT_HOLD = timedelta(minutes=5)
+# How long the last values are kept while the cloud cannot be reached, on
+# top of one scan interval: a single failed request (about 30 s, issue #232)
+# must not make every entity unavailable, a real outage still shows
+CONNECTION_HOLD = timedelta(seconds=60)
 # Part of the unique_id of all values read from mpptHeartBeat
 MPPT_REPORT = "_mpptHeartBeat_"
 # How long a command may wait for the acknowledgement of the system
@@ -205,6 +209,8 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
         self._mppt_values: dict[str, tuple[float | int | str, datetime]] = {}
         # Commands waiting for their acknowledgement, by seq
         self._pending_acks: dict[int, asyncio.Future[None]] = {}
+        # Time of the last successful update, for CONNECTION_HOLD
+        self._last_success: datetime | None = None
 
     async def _async_setup(self) -> None:
         """Log in once before the first refresh."""
@@ -213,6 +219,9 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
     async def _async_update_data(self) -> dict[str, float | int | str]:
         """Fetch and parse the live data, adding endpoints for new datapoints."""
         response = await self._async_fetch()
+        if response is None:
+            # Cloud briefly not reachable: keep the last values (issue #232)
+            return self.data
         self.last_response = response
 
         try:
@@ -244,6 +253,7 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
         self._hold_recent_settings(values)
         self._hold_mppt(values)
         self._hold_energy_stream(values)
+        self._last_success = dt_util.utcnow()
         return values
 
     def _hold_mppt(self, values: dict[str, float | int | str]) -> None:
@@ -350,11 +360,19 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
             if domain == DOMAIN
         }
 
-    async def _async_fetch(self) -> dict[str, Any]:
-        """Fetch data, logging in again once if the request was rejected."""
+    async def _async_fetch(self) -> dict[str, Any] | None:
+        """
+        Fetch data, logging in again once if the request was rejected.
+
+        Returns None if the cloud cannot be reached but the last values are
+        recent enough to keep (CONNECTION_HOLD).
+        """
         try:
             return await self.api.fetch_raw()
         except EcoflowConnectionError as err:
+            if self._connection_hold_active():
+                LOGGER.debug("%s, keeping the last values", err)
+                return None
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
@@ -375,6 +393,13 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
                 translation_key="cannot_connect",
                 translation_placeholders={"error": str(err)},
             ) from err
+
+    def _connection_hold_active(self) -> bool:
+        """Return True while the last successful update is recent (issue #232)."""
+        if self.data is None or self._last_success is None:
+            return False
+        hold = CONNECTION_HOLD + (self.update_interval or timedelta())
+        return dt_util.utcnow() - self._last_success <= hold
 
     async def _async_authorize(self) -> None:
         """Log in and map errors to the matching Home Assistant behavior."""
