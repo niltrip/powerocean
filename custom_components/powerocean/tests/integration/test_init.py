@@ -308,13 +308,18 @@ async def test_relogin_with_invalid_credentials_starts_reauth(
 
 
 async def test_connection_error_does_not_relogin_and_recovers(
-    hass: HomeAssistant, mock_authorize: AsyncMock, mock_fetch: AsyncMock
+    hass: HomeAssistant,
+    mock_authorize: AsyncMock,
+    mock_fetch: AsyncMock,
+    freezer: FrozenDateTimeFactory,
 ) -> None:
     entry = _entry()
     await _setup(hass, entry)
     coordinator = entry.runtime_data
 
+    # Longer than the hold (60 s plus one scan interval): unavailable
     mock_fetch.side_effect = EcoflowConnectionError("timeout")
+    freezer.tick(timedelta(seconds=71))
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
@@ -329,6 +334,63 @@ async def test_connection_error_does_not_relogin_and_recovers(
 
     assert coordinator.last_update_success
     assert _soc_state(hass) not in (STATE_UNAVAILABLE, "unknown")
+
+
+async def test_short_connection_error_keeps_last_values(
+    hass: HomeAssistant,
+    mock_authorize: AsyncMock,
+    mock_fetch: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+) -> None:
+    """Issue #232: a failed request does not make every entity unavailable."""
+    entry = _entry()
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+    state = _soc_state(hass)
+    assert state not in (STATE_UNAVAILABLE, "unknown")
+
+    # Failed requests for 70 s (hold of 60 s plus one scan interval)
+    mock_fetch.side_effect = EcoflowConnectionError("timeout")
+    for _ in range(7):
+        freezer.tick(timedelta(seconds=10))
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        assert coordinator.last_update_success
+        assert _soc_state(hass) == state
+    assert mock_authorize.await_count == 1
+
+    # A successful request renews the hold
+    mock_fetch.side_effect = None
+    freezer.tick(timedelta(seconds=10))
+    await coordinator.async_refresh()
+    mock_fetch.side_effect = EcoflowConnectionError("timeout")
+    freezer.tick(timedelta(seconds=70))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert _soc_state(hass) == state
+
+    # Then the outage lasts longer than the hold: unavailable
+    freezer.tick(timedelta(seconds=1))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert not coordinator.last_update_success
+    assert _soc_state(hass) == STATE_UNAVAILABLE
+
+
+async def test_rejected_request_is_not_held(
+    hass: HomeAssistant, mock_authorize: AsyncMock, mock_fetch: AsyncMock
+) -> None:
+    """The hold is only for connection errors, not for rejected requests."""
+    entry = _entry()
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+
+    mock_fetch.side_effect = [EcoflowApiError("code 500"), EcoflowConnectionError("x")]
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+
+    assert not coordinator.last_update_success
+    assert _soc_state(hass) == STATE_UNAVAILABLE
 
 
 async def test_scan_interval_from_options(
