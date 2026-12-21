@@ -1,4 +1,7 @@
 homeassistant==2026.10.4
+# As homeassistant/package_constraints.txt of 2026.10.4: pip does not apply
+# it, and habluetooth 10 breaks the Bluetooth mock of the test plugin
+habluetooth==7.1.2
 pytest
 pytest-asyncio
 pytest-homeassistant-custom-component==0.13.375
