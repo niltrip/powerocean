@@ -214,7 +214,15 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
 
     async def _async_setup(self) -> None:
         """Log in once before the first refresh."""
-        await self._async_authorize()
+        try:
+            await self._async_authorize()
+        except EcoflowApiError as err:
+            # Setup is tried again later
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"error": str(err)},
+            ) from err
 
     async def _async_update_data(self) -> dict[str, float | int | str]:
         """Fetch and parse the live data, adding endpoints for new datapoints."""
@@ -364,35 +372,39 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
         """
         Fetch data, logging in again once if the request was rejected.
 
-        Returns None if the cloud cannot be reached but the last values are
-        recent enough to keep (CONNECTION_HOLD).
+        Returns None if the cloud cannot be reached, in any of the steps, but
+        the last values are recent enough to keep (CONNECTION_HOLD).
         """
         try:
             return await self.api.fetch_raw()
         except EcoflowConnectionError as err:
-            if self._connection_hold_active():
-                LOGGER.debug("%s, keeping the last values", err)
-                return None
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
-                translation_placeholders={"error": str(err)},
-            ) from err
+            return self._keep_last_values(err)
         except EcoflowApiError as err:
             # Typically an expired token, reported as HTTP 401/403 or as an
             # error code in an HTTP 200 response.
             LOGGER.debug("Request rejected (%s), logging in again", err)
 
-        await self._async_authorize()
-
         try:
+            await self._async_authorize()
             return await self.api.fetch_raw()
+        except EcoflowConnectionError as err:
+            return self._keep_last_values(err)
         except EcoflowApiError as err:
             raise UpdateFailed(
                 translation_domain=DOMAIN,
                 translation_key="cannot_connect",
                 translation_placeholders={"error": str(err)},
             ) from err
+
+    def _keep_last_values(self, err: EcoflowConnectionError) -> None:
+        """Keep the last values if they are recent, else fail the update."""
+        if not self._connection_hold_active():
+            raise UpdateFailed(
+                translation_domain=DOMAIN,
+                translation_key="cannot_connect",
+                translation_placeholders={"error": str(err)},
+            ) from err
+        LOGGER.debug("%s, keeping the last values", err)
 
     def _connection_hold_active(self) -> bool:
         """Return True while the last successful update is recent (issue #232)."""
@@ -402,20 +414,12 @@ class PowerOceanCoordinator(DataUpdateCoordinator[dict[str, float | int | str]])
         return dt_util.utcnow() - self._last_success <= hold
 
     async def _async_authorize(self) -> None:
-        """Log in and map errors to the matching Home Assistant behavior."""
+        """Log in; wrong credentials start the reauth flow."""
         try:
             await self.api.async_authorize()
         except AuthenticationError as err:
-            # Starts the reauth flow
             raise ConfigEntryAuthFailed(
                 translation_domain=DOMAIN, translation_key="invalid_auth"
-            ) from err
-        except EcoflowApiError as err:
-            # Retried with the next update (or setup retry during first refresh)
-            raise UpdateFailed(
-                translation_domain=DOMAIN,
-                translation_key="cannot_connect",
-                translation_placeholders={"error": str(err)},
             ) from err
 
     # -----------------------------

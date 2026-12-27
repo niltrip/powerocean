@@ -377,15 +377,61 @@ async def test_short_connection_error_keeps_last_values(
     assert _soc_state(hass) == STATE_UNAVAILABLE
 
 
+@pytest.mark.parametrize("failing_step", ["login", "second request"])
+async def test_connection_error_during_relogin_keeps_last_values(
+    hass: HomeAssistant,
+    mock_authorize: AsyncMock,
+    mock_fetch: AsyncMock,
+    freezer: FrozenDateTimeFactory,
+    failing_step: str,
+) -> None:
+    """Issue #232: the hold also covers the login after a rejected request."""
+    entry = _entry()
+    await _setup(hass, entry)
+    coordinator = entry.runtime_data
+    state = _soc_state(hass)
+    assert state not in (STATE_UNAVAILABLE, "unknown")
+
+    rejected = EcoflowApiError("token expired")
+    timeout = EcoflowConnectionError("timeout")
+    if failing_step == "login":
+        mock_authorize.side_effect = timeout
+        mock_fetch.side_effect = rejected
+    else:
+        mock_fetch.side_effect = [rejected, timeout] * 2
+
+    # Up to the end of the hold (60 s plus one scan interval)
+    freezer.tick(timedelta(seconds=70))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert mock_authorize.await_count == 2
+    assert coordinator.last_update_success
+    assert _soc_state(hass) == state
+
+    # A longer outage: unavailable
+    freezer.tick(timedelta(seconds=1))
+    await coordinator.async_refresh()
+    await hass.async_block_till_done()
+    assert mock_authorize.await_count == 3
+    assert not coordinator.last_update_success
+    assert _soc_state(hass) == STATE_UNAVAILABLE
+
+
+@pytest.mark.parametrize("failing_step", ["login", "second request"])
 async def test_rejected_request_is_not_held(
-    hass: HomeAssistant, mock_authorize: AsyncMock, mock_fetch: AsyncMock
+    hass: HomeAssistant,
+    mock_authorize: AsyncMock,
+    mock_fetch: AsyncMock,
+    failing_step: str,
 ) -> None:
     """The hold is only for connection errors, not for rejected requests."""
     entry = _entry()
     await _setup(hass, entry)
     coordinator = entry.runtime_data
 
-    mock_fetch.side_effect = [EcoflowApiError("code 500"), EcoflowConnectionError("x")]
+    mock_fetch.side_effect = EcoflowApiError("code 500")
+    if failing_step == "login":
+        mock_authorize.side_effect = EcoflowApiError("login rejected")
     await coordinator.async_refresh()
     await hass.async_block_till_done()
 
