@@ -9,7 +9,8 @@
   unavailable until the next successful one, which can mislead automations.
   The integration now keeps the last values while the cloud cannot be
   reached for up to 60 s plus one scan interval; a longer outage still makes
-  the entities unavailable. Thanks to Aarklendoia for the analysis.
+  the entities unavailable. This also covers the new login after a rejected
+  request (not yet in 2026.12.21-beta.1). Thanks to Aarklendoia for the analysis.
 
 ## 2026.12.17
 
